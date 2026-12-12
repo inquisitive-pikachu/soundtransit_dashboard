@@ -11,6 +11,16 @@ use crate::Irqs;
 
 static STATE: StaticCell<cyw43::State> = StaticCell::new();
 
+pub struct Cyw43Resources {
+    pub pwr: Peri<'static, PIN_23>,
+    pub dio: Peri<'static, PIN_24>,
+    pub cs: Peri<'static, PIN_25>,
+    pub clk: Peri<'static, PIN_29>,
+    pub pio0: Peri<'static, PIO0>,
+    pub dma0: Peri<'static, DMA_CH0>,
+    pub irq: Irqs,
+}
+
 #[embassy_executor::task]
 async fn cyw43_task(
     runner: cyw43::Runner<'static, cyw43::SpiBus<Output<'static>, PioSpi<'static, PIO0, 0>>>,
@@ -20,14 +30,18 @@ async fn cyw43_task(
 
 pub async fn init_cyw43_chip(
     spawner: &Spawner,
-    pwr: Peri<'static, PIN_23>,
-    dio: Peri<'static, PIN_24>,
-    cs: Peri<'static, PIN_25>,
-    clk: Peri<'static, PIN_29>,
-    pio0: Peri<'static, PIO0>,
-    dma0: Peri<'static, DMA_CH0>,
-    irq: Irqs,
+    resources: Cyw43Resources,
 ) -> cyw43::Control<'static> {
+    let Cyw43Resources {
+        pwr,
+        dio,
+        cs,
+        clk,
+        pio0,
+        dma0,
+        irq,
+    } = resources;
+
     // 1. Load the firmware and CLM blobs (ensure 4-byte alignment)
     let fw = aligned_bytes!("../../include/cyw43-firmware/43439A0.bin");
     let clm = aligned_bytes!("../../include/cyw43-firmware/43439A0_clm.bin");

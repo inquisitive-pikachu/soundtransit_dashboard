@@ -14,6 +14,8 @@ use panic_probe as _;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 
+use crate::drivers::cyw43::Cyw43Resources;
+
 // Program metadata for `picotool info`.
 #[unsafe(link_section = ".bi_entries")]
 #[used]
@@ -35,11 +37,20 @@ bind_interrupts!(struct Irqs {
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
+    drivers::usb::init_usb_device(&spawner, p.USB).await;
     let mut control = drivers::cyw43::init_cyw43_chip(
-        &spawner, p.PIN_23, p.PIN_24, p.PIN_25, p.PIN_29, p.PIO0, p.DMA_CH0, Irqs,
+        &spawner,
+        Cyw43Resources {
+            pwr: p.PIN_23,
+            dio: p.PIN_24,
+            cs: p.PIN_25,
+            clk: p.PIN_29,
+            pio0: p.PIO0,
+            dma0: p.DMA_CH0,
+            irq: Irqs,
+        },
     )
     .await;
-    drivers::usb::init_usb_device(&spawner, p.USB).await;
 
     // Example: Turn on the onboard LED (connected to CYW43 GPIO 0)
     control.gpio_set(0, true).await;
