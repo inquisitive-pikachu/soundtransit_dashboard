@@ -1,10 +1,6 @@
-[target.'cfg(all(target_arch = "arm", target_os = "none"))']
-#runner = "probe-rs run --chip RP2040"
-#runner = "elf2uf2-rs -d"
+[target.thumbv8m.main-none-eabihf]
 runner = "picotool load -f -u -v -x -t elf"
 
-[build]
-target = "thumbv8m.main-none-eabihf"
-
-[env]
-DEFMT_LOG = "debug"
+[alias]
+build-fw = "build -p rp235x_firmware --target thumbv8m.main-none-eabihf"
+flash-fw = "run -p rp235x_firmware --target thumbv8m.main-none-eabihf"
