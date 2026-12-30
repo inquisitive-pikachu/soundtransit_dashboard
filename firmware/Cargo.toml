@@ -30,7 +30,7 @@ log = { version = "0.4", features = ["max_level_info", "release_max_level_info"]
 embassy-usb = "0.6"
 rp-usb-reset = "0.0.2"
 
-cyw43 = { version = "0.7.0", features = ["defmt", "firmware-logs"] }
+cyw43 = { version = "0.7.0", features = ["defmt", "firmware-logs", "bluetooth"] }
 cyw43-pio = { version = "0.10.0", features = ["defmt"] }
 
 cortex-m = { version = "0.7.6" }

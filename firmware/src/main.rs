@@ -49,15 +49,15 @@ async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
 
     drivers::usb::init_usb_device(&spawner, p.USB).await;
-    let (net_device, mut control) = drivers::cyw43::init_cyw43_chip(
+    let (net_device, bt_device, mut control) = drivers::cyw43::init_cyw43_chip(
         &spawner,
         Cyw43Resources {
             pwr: p.PIN_23,
             dio: p.PIN_24,
             cs: p.PIN_25,
             clk: p.PIN_29,
-            pio0: p.PIO0,
-            dma0: p.DMA_CH0,
+            pio: p.PIO0,
+            dma: p.DMA_CH0,
             irq: Irqs,
         },
     )

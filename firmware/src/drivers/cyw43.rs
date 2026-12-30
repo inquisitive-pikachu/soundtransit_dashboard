@@ -1,10 +1,11 @@
-use cyw43::aligned_bytes;
+use cyw43::{aligned_bytes, bluetooth};
 use cyw43_pio::{DEFAULT_CLOCK_DIVIDER, PioSpi};
 use embassy_executor::Spawner;
+use embassy_rp::adc::Channel;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::peripherals::{DMA_CH0, PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
 use embassy_rp::pio::Pio;
-use embassy_rp::{Peri, dma};
+use embassy_rp::{Peri, PeripheralType, dma};
 use static_cell::StaticCell;
 
 use crate::Irqs;
@@ -13,7 +14,7 @@ static STATE: StaticCell<cyw43::State> = StaticCell::new();
 
 // See Section 2.1. Pico 2 W pinout in the datasheet for why we use these pins
 // https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008304-DS-4-pico-2-w-datasheet.pdf
-pub struct Cyw43Resources<'d> {
+pub struct Cyw43Resources<'d, T> where T: PeripheralType {
     // OP wireless power on signal
     pub pwr: Peri<'d, PIN_23>,
 
@@ -27,10 +28,10 @@ pub struct Cyw43Resources<'d> {
     pub clk: Peri<'d, PIN_29>,
 
     // Arbitrary chocie for which PIO runs the
-    pub pio0: Peri<'d, PIO0>,
+    pub pio: Peri<'d, T>,
 
     // Arbitrary choice for which DMA to use
-    pub dma0: Peri<'d, DMA_CH0>,
+    pub dma: Peri<'d, ChannelInstance>,
 
     // IRQs that hold the interrupt handlers for PIO and DMAs
     pub irq: Irqs,
@@ -46,14 +47,14 @@ async fn cyw43_task(
 pub async fn init_cyw43_chip(
     spawner: &Spawner,
     resources: Cyw43Resources<'static>,
-) -> (cyw43::NetDriver<'static>, cyw43::Control<'static>) {
+) -> (cyw43::NetDriver<'static>, bluetooth::BtDriver<'static>, cyw43::Control<'static>) {
     let Cyw43Resources {
         pwr,
         dio,
         cs,
         clk,
-        pio0,
-        dma0,
+        pio,
+        dma,
         irq,
     } = resources;
 
@@ -61,6 +62,7 @@ pub async fn init_cyw43_chip(
     let fw = aligned_bytes!("../../cyw43-firmware/43439A0.bin");
     let clm = aligned_bytes!("../../cyw43-firmware/43439A0_clm.bin");
     let nvram = aligned_bytes!("../../cyw43-firmware/nvram_rp2040.bin");
+    let bt = aligned_bytes!("../../cyw43-firmware/43439A0_btfw.bin");
 
     // 2. Configure the power and SPI pins for the CYW43439 on Pico W
     let pwr = Output::new(pwr, Level::Low);
@@ -80,7 +82,7 @@ pub async fn init_cyw43_chip(
 
     // 3. Create the driver state and initialize the device
     let state = STATE.init(cyw43::State::new());
-    let (net_device, mut control, runner) = cyw43::new(state, pwr, spi, fw, nvram).await;
+    let (net_device, bt_device, mut control, runner) = cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
 
     // 4. Spawn the background runner task (must be running before control.init)
     spawner.must_spawn(cyw43_task(runner));
@@ -91,5 +93,5 @@ pub async fn init_cyw43_chip(
         .set_power_management(cyw43::PowerManagementMode::PowerSave)
         .await;
 
-    return (net_device, control);
+    return (net_device, bt_device, control);
 }
