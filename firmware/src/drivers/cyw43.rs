@@ -10,6 +10,7 @@ use static_cell::StaticCell;
 
 use crate::Irqs;
 
+// Static memory that will be used for the entire program lifecycle by the cyw43 chip once initialized
 static STATE: StaticCell<cyw43::State> = StaticCell::new();
 
 // See Section 2.1. Pico 2 W pinout in the datasheet for why we use these pins
@@ -27,10 +28,10 @@ pub struct Cyw43Resources<'d, T> where T: PeripheralType {
     // OP/IP wireless SPI CLK/ADC mode (ADC3) to measure VSYS/3
     pub clk: Peri<'d, PIN_29>,
 
-    // Arbitrary chocie for which PIO runs the
+    // Choice for which PIO runs the 
     pub pio: Peri<'d, T>,
 
-    // Arbitrary choice for which DMA to use
+    // Which DMA will be used by the cyw43 wireless chip
     pub dma: Peri<'d, ChannelInstance>,
 
     // IRQs that hold the interrupt handlers for PIO and DMAs
@@ -58,13 +59,14 @@ pub async fn init_cyw43_chip(
         irq,
     } = resources;
 
-    // 1. Load the firmware and CLM blobs (ensure 4-byte alignment)
+    // We need to manually load the wifi firmware from embassy-rp upstream onto the RAM
+    // I think this is a licensing thing with cyw43 firmware redistribution lol
     let fw = aligned_bytes!("../../cyw43-firmware/43439A0.bin");
     let clm = aligned_bytes!("../../cyw43-firmware/43439A0_clm.bin");
     let nvram = aligned_bytes!("../../cyw43-firmware/nvram_rp2040.bin");
     let bt = aligned_bytes!("../../cyw43-firmware/43439A0_btfw.bin");
 
-    // 2. Configure the power and SPI pins for the CYW43439 on Pico W
+    // These are hardware level pins from the rp235x, this is just how we init it based on the manual
     let pwr = Output::new(pwr, Level::Low);
     let cs = Output::new(cs, Level::High);
     let mut pio = Pio::new(pio0, irq);
@@ -80,15 +82,15 @@ pub async fn init_cyw43_chip(
         dma_ch,
     );
 
-    // 3. Create the driver state and initialize the device
+    // We create a new static state which will be used forever by the background processes
+    // We also create a bluetooth handler here so we can have the setup wizard always running in the background
     let state = STATE.init(cyw43::State::new());
     let (net_device, bt_device, mut control, runner) = cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
 
-    // 4. Spawn the background runner task (must be running before control.init)
+    // Finally spawn all of the background tasks and return our initialized drivers
     spawner.must_spawn(cyw43_task(runner));
-
-    // 5. Initialize the Wi-Fi controller with the CLM regulatory data
     control.init(clm).await;
+
     control
         .set_power_management(cyw43::PowerManagementMode::PowerSave)
         .await;
