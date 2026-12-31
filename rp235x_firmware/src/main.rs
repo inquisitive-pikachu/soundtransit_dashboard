@@ -11,7 +11,7 @@ use embassy_rp::{
     bind_interrupts, dma,
     flash::Flash,
     peripherals::{DMA_CH0, DMA_CH1, PIO0, TRNG, USB},
-    pio,
+    pio::{self, Pio},
     trng::{self, Trng},
     usb,
 };
@@ -47,6 +47,7 @@ bind_interrupts!(struct Irqs {
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
+    let pio = Pio::new(p.PIO0, Irqs);
 
     drivers::usb::init_usb_device(&spawner, p.USB).await;
     let (net_device, bt_device, mut control) = drivers::cyw43::init_cyw43_chip(
@@ -56,7 +57,7 @@ async fn main(spawner: Spawner) {
             dio: p.PIN_24,
             cs: p.PIN_25,
             clk: p.PIN_29,
-            pio: p.PIO0,
+            pio: pio,
             dma: p.DMA_CH0,
             irq: Irqs,
         },
@@ -81,9 +82,12 @@ async fn main(spawner: Spawner) {
         &mut cfg_storage,
         &mut rng,
     )
-    .await.unwrap();
+    .await
+    .unwrap();
 
-    control.join(&cfg.wifi.ssid, JoinOptions::new(cfg.wifi.pwd.as_bytes())).await;
+    control
+        .join(&cfg.wifi.ssid, JoinOptions::new(cfg.wifi.pwd.as_bytes()))
+        .await;
 
     let delay = Duration::from_millis(250);
     loop {

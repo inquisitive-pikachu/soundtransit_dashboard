@@ -29,9 +29,9 @@ pub async fn logger_task(class: CdcAcmClass<'static, usb::Driver<'static, USB>>)
 }
 
 /**
- * The purpose of this is to manually set up USB serial output alongside configuring the 
+ * The purpose of this is to manually set up USB serial output alongside configuring the
  * USB device to actually be recognized by pico-tool in such a way that the force flash option
- * actually works and allows us to do a flash without unplugging the device and physically 
+ * actually works and allows us to do a flash without unplugging the device and physically
  * putting it into BOOTSEL mode which is super annoying for development.
  */
 pub async fn init_usb_device(spawner: &Spawner, usb: Peri<'static, USB>) {

@@ -106,7 +106,7 @@ async fn bootstrap_dashboard_config(
         Ok(len) => {
             log::info!("Successfully parsed configuration from client");
             len
-        },
+        }
         Err(e) => {
             log::error!(
                 "Failed to parse configuration from wizard with error: {:?}",
@@ -126,7 +126,7 @@ async fn bootstrap_dashboard_config(
             log::error!("Failed to store configuration to flash with error: {:?}", e)
         }
     };
-    
+
     ctrl.close_ap().await;
     return Some(cfg);
 }
@@ -147,7 +147,7 @@ pub async fn setup_dashboard_config(
         Ok(res) => res,
         Err(e) => {
             log::error!("Failed to read configuration from flash with error {:?}", e);
-            return None
+            return None;
         }
     };
 
@@ -156,10 +156,10 @@ pub async fn setup_dashboard_config(
             log::info!("Using stored configuration from flash");
             let (res, _) = serde_json_core::from_slice(&cfg_bytes).unwrap_or((None, 0usize));
             return res;
-        },
+        }
         None => {
             log::warn!("No existing configuration found. Bootstrapping...");
-            return bootstrap_dashboard_config(spawner, net_device, ctrl, storage, rng).await
+            return bootstrap_dashboard_config(spawner, net_device, ctrl, storage, rng).await;
         }
     };
 }
