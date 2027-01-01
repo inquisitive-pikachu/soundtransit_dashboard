@@ -14,9 +14,8 @@ use sequential_storage::{
 };
 use serde::de::DeserializeOwned;
 use serde_json_core::{de, ser};
-use static_cell::StaticCell;
 
-use crate::{Irqs, pico};
+use crate::{Irqs, make_static, pico};
 
 const TRANSACTION_BUFFER_SIZE: usize = 4096;
 
@@ -29,10 +28,11 @@ pub enum FlashKey {
 type FlashCache = Cache<Uncached, Uncached, Uncached, u8>;
 type FlashStorage = Flash<'static, FLASH, Async, FLASH_SIZE>;
 type FlashMap = MapStorage<u8, FlashStorage, FlashCache>;
+type FlashStorageMutex = Mutex<CriticalSectionRawMutex, FlashMap>;
 
 #[derive(Clone, Copy)]
 pub struct FlashDriver {
-    flash_storage: &'static Mutex<CriticalSectionRawMutex, FlashMap>,
+    flash_storage: &'static FlashStorageMutex,
 }
 
 impl FlashDriver {
@@ -41,8 +41,6 @@ impl FlashDriver {
         D: ChannelInstance,
         Irqs: Binding<D::Interrupt, dma::InterruptHandler<D>>,
     {
-        static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, FlashMap>> = StaticCell::new();
-
         let flash = Flash::new(fp, dma, Irqs);
         let cfg_storage = MapStorage::<u8, _, _>::new(
             flash,
@@ -50,7 +48,7 @@ impl FlashDriver {
             Cache::new_uncached(),
         );
 
-        let flash_storage = FLASH.init(Mutex::new(cfg_storage));
+        let flash_storage = make_static!(FlashStorageMutex, Mutex::new(cfg_storage));
 
         return Self { flash_storage };
     }

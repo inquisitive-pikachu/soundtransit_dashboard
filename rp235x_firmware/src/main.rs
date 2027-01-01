@@ -1,23 +1,15 @@
 #![no_std]
 #![no_main]
 
-mod drivers;
-mod pico;
-mod setup;
-
 use defmt_rtt as _;
-use embassy_rp::{
-    bind_interrupts, dma,
-    peripherals::{DMA_CH0, DMA_CH1, PIO0, USB},
-    pio::{self, Pio},
-    usb,
-};
+use embassy_rp::pio::Pio;
 use panic_probe as _;
 
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
 
-use crate::{
+use rp235x_firmware::{
+    Irqs,
     drivers::{
         cyw43::{Cyw43Driver, Cyw43Resources, Led},
         flash::FlashDriver,
@@ -25,23 +17,6 @@ use crate::{
     },
     setup::wizard::SetupWizard,
 };
-
-// Program metadata for `picotool info`.
-#[unsafe(link_section = ".bi_entries")]
-#[used]
-pub static PICOTOOL_ENTRIES: [embassy_rp::binary_info::EntryAddr; 4] = [
-    embassy_rp::binary_info::rp_program_name!(c"SoundTransit Bus Dashboard"),
-    embassy_rp::binary_info::rp_program_description!(c"Save Your Time"),
-    embassy_rp::binary_info::rp_cargo_version!(),
-    embassy_rp::binary_info::rp_program_build_attribute!(),
-];
-
-// interrupt types are available via https://docs.embassy.dev/embassy-rp/git/rp2040/interrupt/typelevel/index.html
-bind_interrupts!(struct Irqs {
-    PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
-    USBCTRL_IRQ => usb::InterruptHandler<USB>;
-});
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {

@@ -14,13 +14,12 @@ use embassy_rp::pio::Pio;
 use embassy_rp::{Peri, dma};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use static_cell::StaticCell;
 use trouble_host::peripheral::Peripheral;
 use trouble_host::prelude::DefaultPacketPool;
 use trouble_host::{Address, Host, HostResources, Stack};
 
-use crate::Irqs;
 use crate::drivers::flash::FlashDriver;
+use crate::{Irqs, make_static};
 
 /**
  * Types to make certain function definations and types more readable / generic elsewhere in the module
@@ -87,14 +86,6 @@ impl Cyw43Driver {
         D: ChannelInstance,
         Irqs: Binding<D::Interrupt, dma::InterruptHandler<D>>,
     {
-        // Static memory that will be used for the entire program lifecycle by the cyw43 chip once initialized
-        static STATE: StaticCell<cyw43::State> = StaticCell::new();
-        static BLE_STACK: StaticCell<BtStack> = StaticCell::new();
-        static HOST_RESOURCES: StaticCell<BtHostResources> = StaticCell::new();
-        static NET_DRIVER: StaticCell<Network> = StaticCell::new();
-        static BLUETOOTH_DRIVER: StaticCell<Bluetooth> = StaticCell::new();
-        static CONTROL: StaticCell<Control> = StaticCell::new();
-
         let Cyw43Resources {
             pwr,
             dio,
@@ -129,27 +120,29 @@ impl Cyw43Driver {
 
         // We create a new static state which will be used forever by the background processes
         // We also create a bluetooth handler here so we can have the setup wizard always running in the background
-        let state = STATE.init(cyw43::State::new());
+        let state = make_static!(cyw43::State, cyw43::State::new());
         let (net_driver, bt_driver, mut ctrl, runner) =
             cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
         let bt_driver = ExternalController::new(bt_driver);
 
         let address: Address = Address::random([0xff, 0x8f, 0x1a, 0x05, 0xe4, 0xff]);
-        let resources = HOST_RESOURCES.init(HostResources::new());
-        let stack =
-            BLE_STACK.init(trouble_host::new(bt_driver, resources).set_random_address(address));
+        let resources = make_static!(BtHostResources, HostResources::new());
+        let stack = make_static!(
+            BtStack,
+            trouble_host::new(bt_driver, resources).set_random_address(address)
+        );
         let ble_driver = stack.build();
 
         // Finally spawn all of the background tasks and return our initialized drivers
         spawner.must_spawn(cyw43_task(runner));
-        ctrl.init(clm).await;
 
+        ctrl.init(clm).await;
         ctrl.set_power_management(cyw43::PowerManagementMode::PowerSave)
             .await;
 
-        let net_driver = NET_DRIVER.init(Mutex::new(net_driver));
-        let ble_driver = BLUETOOTH_DRIVER.init(Mutex::new(ble_driver));
-        let ctrl = CONTROL.init(Mutex::new(ctrl));
+        let net_driver = make_static!(Network, Mutex::new(net_driver));
+        let ble_driver = make_static!(Bluetooth, Mutex::new(ble_driver));
+        let ctrl = make_static!(Control, Mutex::new(ctrl));
 
         return Self {
             _net_driver: net_driver,

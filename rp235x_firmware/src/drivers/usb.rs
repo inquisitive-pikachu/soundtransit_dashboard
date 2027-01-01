@@ -5,9 +5,8 @@ use embassy_usb::{
     class::cdc_acm::{self, CdcAcmClass},
 };
 use rp_usb_reset::build_usb_builder;
-use static_cell::StaticCell;
 
-use crate::Irqs;
+use crate::{Irqs, make_static};
 
 #[derive(Clone, Copy)]
 pub struct UsbDriver {
@@ -39,9 +38,6 @@ pub async fn logger_task(class: CdcAcmClass<'static, usb::Driver<'static, USB>>)
  */
 impl UsbDriver {
     pub async fn new(spawner: &Spawner, usb: Peri<'static, USB>) -> Self {
-        static SERIAL_CELL: StaticCell<heapless::String<16>> = StaticCell::new();
-        static CDC_STATE_CELL: StaticCell<cdc_acm::State<'static>> = StaticCell::new();
-
         let driver = usb::Driver::new(usb, Irqs);
 
         // Use Raspberry Pi VID (0x2e8a) and a valid PID (e.g., 0x000a or 0x000f)
@@ -54,13 +50,13 @@ impl UsbDriver {
         // You would have to unplug, enter bootsel and then reflash which sucks
         let chip_id = embassy_rp::otp::get_chipid().unwrap_or(0);
         let serial_string: heapless::String<16> = heapless::format!("{:016X}", chip_id).unwrap();
-        let serial = SERIAL_CELL.init(serial_string);
+        let serial = make_static!(heapless::String<16>, serial_string);
         config.serial_number = Some(serial);
 
         let mut builder = build_usb_builder!(driver, config);
 
         // This allows for serial usb debug logs through the same (only) USB connection on the pi pico
-        let cdc_state = CDC_STATE_CELL.init(cdc_acm::State::new());
+        let cdc_state = make_static!(cdc_acm::State<'static>, cdc_acm::State::new());
         let cdc_acm_class = CdcAcmClass::new(&mut builder, cdc_state, 64);
 
         // Build and spawn both of the tasks for the USB device
