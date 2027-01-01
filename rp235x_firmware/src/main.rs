@@ -5,12 +5,10 @@ mod drivers;
 mod pico;
 mod setup;
 
-use cortex_m::interrupt::Mutex;
 use cyw43::JoinOptions;
 use defmt_rtt as _;
 use embassy_rp::{
     bind_interrupts, dma,
-    flash::Flash,
     peripherals::{DMA_CH0, DMA_CH1, PIO0, TRNG, USB},
     pio::{self, Pio},
     trng::{self, Trng},
@@ -20,14 +18,14 @@ use panic_probe as _;
 
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
-use sequential_storage::{
-    cache::Cache,
-    map::{MapConfig, MapStorage},
-};
 
-use crate::drivers::{
-    cyw43::{Cyw43Driver, Cyw43Resources},
-    usb::UsbDriver,
+use crate::{
+    drivers::{
+        cyw43::{Cyw43Driver, Cyw43Resources, Led},
+        flash::FlashDriver,
+        usb::UsbDriver,
+    },
+    setup::wizard::SetupWizard,
 };
 
 // Program metadata for `picotool info`.
@@ -54,7 +52,8 @@ async fn main(spawner: Spawner) {
     let pio = Pio::new(p.PIO0, Irqs);
 
     let usb = UsbDriver::new(&spawner, p.USB).await;
-    let cyw43 = Cyw43Driver::new(
+    let flash = FlashDriver::new(p.FLASH, p.DMA_CH1).await;
+    let mut cyw43 = Cyw43Driver::new(
         &spawner,
         Cyw43Resources {
             pwr: p.PIN_23,
@@ -68,27 +67,16 @@ async fn main(spawner: Spawner) {
     )
     .await;
 
-    // Example: Turn on the onboard LED (connected to CYW43 GPIO 0)
-    cyw43.ctrl.gpio_set(0, true).await;
-
-    let mut rng = Trng::new(p.TRNG, Irqs, trng::Config::default());
-    let cfg = setup::wizard::setup_dashboard_config(&spawner, &cyw43, &mut cfg_storage, &mut rng)
-        .await
-        .unwrap();
-
-    cyw43
-        .ctrl
-        .join(&cfg.wifi.ssid, JoinOptions::new(cfg.wifi.pwd.as_bytes()))
-        .await;
+    let wizard = SetupWizard::new(&spawner, cyw43.ble_driver, flash).await;
 
     let delay = Duration::from_millis(250);
     loop {
         log::info!("led on!");
-        cyw43.ctrl.gpio_set(0, true).await;
+        cyw43.blink(Led::On).await;
         Timer::after(delay).await;
 
         log::info!("led off!");
-        cyw43.ctrl.gpio_set(0, false).await;
+        cyw43.blink(Led::On).await;
         Timer::after(delay).await;
     }
 }

@@ -1,9 +1,11 @@
+use crate::pico::{BLE_CONNECTIONS_MAX, BLE_CTRL_SLOTS, BLE_L2CAP_CHANNELS_MAX};
+use crate::setup::wizard::WifiCredentials;
 use bt_hci::controller::ExternalController;
-use cortex_m::singleton;
-use cyw43::aligned_bytes;
-use cyw43::bluetooth::BtDriver;
+use cyw43::bluetooth::{BtDriver, Error};
+use cyw43::{JoinError, JoinOptions, aligned_bytes};
 use cyw43_pio::{DEFAULT_CLOCK_DIVIDER, PioSpi};
 use embassy_executor::Spawner;
+use embassy_futures::select::{Either, select};
 use embassy_rp::dma::ChannelInstance;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::interrupt::typelevel::Binding;
@@ -11,21 +13,35 @@ use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
 use embassy_rp::pio::Pio;
 use embassy_rp::{Peri, dma};
 use static_cell::StaticCell;
+use trouble_host::peripheral::Peripheral;
 use trouble_host::prelude::DefaultPacketPool;
-use trouble_host::{Address, HostResources};
+use trouble_host::{Address, Host, HostResources, Stack};
 
 use crate::Irqs;
-use crate::pico::BLE_CTRL_SLOTS;
+use crate::drivers::flash::FlashDriver;
 
 /**
  * Types to make certain function definations and types more readable / generic elsewhere
  */
 pub type Cyw43Pio = PIO0;
 
+pub type BleStack =
+    Stack<'static, ExternalController<BtDriver<'static>, BLE_CTRL_SLOTS>, DefaultPacketPool>;
+pub type BleDriver = Host<
+    'static,
+    trouble_host::prelude::ExternalController<cyw43::bluetooth::BtDriver<'static>, BLE_CTRL_SLOTS>,
+    trouble_host::prelude::DefaultPacketPool,
+>;
+
 pub struct Cyw43Driver {
-    pub net_driver: cyw43::NetDriver<'static>,
-    pub bt_driver: ExternalController<BtDriver<'static>, BLE_CTRL_SLOTS>,
-    pub ctrl: cyw43::Control<'static>,
+    net_driver: cyw43::NetDriver<'static>,
+    pub ble_driver: BleDriver,
+    ctrl: cyw43::Control<'static>,
+}
+
+pub enum Led {
+    On,
+    Off,
 }
 
 // See Section 2.1. Pico 2 W pinout in the datasheet for why we use these pins
@@ -68,6 +84,10 @@ impl Cyw43Driver {
     {
         // Static memory that will be used for the entire program lifecycle by the cyw43 chip once initialized
         static STATE: StaticCell<cyw43::State> = StaticCell::new();
+        static BLE_STACK: StaticCell<BleStack> = StaticCell::new();
+        static HOST_RESOURCES: StaticCell<
+            HostResources<DefaultPacketPool, BLE_CONNECTIONS_MAX, BLE_L2CAP_CHANNELS_MAX>,
+        > = StaticCell::new();
 
         let Cyw43Resources {
             pwr,
@@ -108,6 +128,13 @@ impl Cyw43Driver {
             cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
         let bt_driver = ExternalController::new(bt_driver);
 
+        let address: Address = Address::random([0xff, 0x8f, 0x1a, 0x05, 0xe4, 0xff]);
+
+        let resources = HOST_RESOURCES.init(HostResources::new());
+        let stack =
+            BLE_STACK.init(trouble_host::new(bt_driver, resources).set_random_address(address));
+        let ble_driver = stack.build();
+
         // Finally spawn all of the background tasks and return our initialized drivers
         spawner.must_spawn(cyw43_task(runner));
         ctrl.init(clm).await;
@@ -117,8 +144,22 @@ impl Cyw43Driver {
 
         return Self {
             net_driver,
-            bt_driver,
+            ble_driver,
             ctrl,
         };
+    }
+
+    pub async fn blink(&mut self, led: Led) {
+        match led {
+            Led::On => self.ctrl.gpio_set(0, true).await,
+            Led::Off => self.ctrl.gpio_set(0, false).await,
+        }
+    }
+
+    pub async fn connect_wifi(&mut self, wifi: &WifiCredentials) -> Result<(), JoinError> {
+        return self
+            .ctrl
+            .join(&wifi.ssid, JoinOptions::new(wifi.pwd.as_bytes()))
+            .await;
     }
 }

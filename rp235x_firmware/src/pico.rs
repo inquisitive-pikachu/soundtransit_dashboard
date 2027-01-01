@@ -1,23 +1,5 @@
 use core::ops::Range;
 
-use bt_hci::controller::ExternalController;
-use cortex_m::interrupt::Mutex;
-use cyw43::bluetooth::BtDriver;
-use embassy_rp::{
-    flash::{Async, Flash},
-    peripherals::{FLASH, PIO0},
-};
-use sequential_storage::{
-    cache::{Cache, Uncached},
-    map::MapStorage,
-};
-use trouble_host::{
-    Host, HostResources, Stack,
-    central::Central,
-    peripheral::Peripheral,
-    prelude::{DefaultPacketPool, Runner},
-};
-
 /**
  * Pico hardware level constants
  */
