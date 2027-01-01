@@ -2,15 +2,17 @@ use embassy_executor::Spawner;
 use embassy_rp::{Peri, peripherals::USB, usb};
 use embassy_usb::{
     Config, UsbDevice,
-    class::cdc_acm::{CdcAcmClass, State},
+    class::cdc_acm::{self, CdcAcmClass},
 };
 use rp_usb_reset::build_usb_builder;
 use static_cell::StaticCell;
 
 use crate::Irqs;
 
-// God given serial of the pico, has to match the hardware level or breaks pico-tool
-static SERIAL: StaticCell<heapless::String<16>> = StaticCell::new();
+pub struct UsbDriver {
+    // God given serial of the pico, has to match the hardware level or breaks pico-tool
+    serial: &'static heapless::String<16>,
+}
 
 /**
  * Spawn the background task to allow pico-tool to force flash the pico without manual BOOTSEL mode
@@ -34,31 +36,37 @@ pub async fn logger_task(class: CdcAcmClass<'static, usb::Driver<'static, USB>>)
  * actually works and allows us to do a flash without unplugging the device and physically
  * putting it into BOOTSEL mode which is super annoying for development.
  */
-pub async fn init_usb_device(spawner: &Spawner, usb: Peri<'static, USB>) {
-    let driver = usb::Driver::new(usb, Irqs);
+impl UsbDriver {
+    pub async fn new(spawner: &Spawner, usb: Peri<'static, USB>) -> Self {
+        static SERIAL_CELL: StaticCell<heapless::String<16>> = StaticCell::new();
+        static CDC_STATE_CELL: StaticCell<cdc_acm::State<'static>> = StaticCell::new();
 
-    // Use Raspberry Pi VID (0x2e8a) and a valid PID (e.g., 0x000a or 0x000f)
-    let mut config = Config::new(0x2e8a, 0x000a);
-    config.manufacturer = Some("Raspberry Pi");
-    config.product = Some("Pico 2w");
+        let driver = usb::Driver::new(usb, Irqs);
 
-    // This is actually incredible fuckuing important on the rp235x, if not set or if set incorrectly
-    // pico-tool will not be able to find the device and thus cannot have a tight `cargo flash-fw` loop
-    // You would have to unplug, enter bootsel and then reflash which sucks
-    let chip_id = embassy_rp::otp::get_chipid().unwrap_or(0);
-    let serial_string: heapless::String<16> = heapless::format!("{:016X}", chip_id).unwrap();
-    let serial: &'static str = SERIAL.init(serial_string).as_str();
-    config.serial_number = Some(serial);
+        // Use Raspberry Pi VID (0x2e8a) and a valid PID (e.g., 0x000a or 0x000f)
+        let mut config = Config::new(0x2e8a, 0x000a);
+        config.manufacturer = Some("Raspberry Pi");
+        config.product = Some("Pico 2w");
 
-    let mut builder = build_usb_builder!(driver, config);
+        // This is actually incredible fuckuing important on the rp235x, if not set or if set incorrectly
+        // pico-tool will not be able to find the device and thus cannot have a tight `cargo flash-fw` loop
+        // You would have to unplug, enter bootsel and then reflash which sucks
+        let chip_id = embassy_rp::otp::get_chipid().unwrap_or(0);
+        let serial_string: heapless::String<16> = heapless::format!("{:016X}", chip_id).unwrap();
+        let serial = SERIAL_CELL.init(serial_string);
+        config.serial_number = Some(serial);
 
-    // This allows for serial usb debug logs through the same (only) USB connection on the pi pico
-    static CDC_STATE: StaticCell<State> = StaticCell::new();
-    let state = CDC_STATE.init(State::new());
-    let class = CdcAcmClass::new(&mut builder, state, 64);
+        let mut builder = build_usb_builder!(driver, config);
 
-    // Build and spawn both of the tasks for the USB device
-    let usb = builder.build();
-    spawner.must_spawn(usb_task(usb));
-    spawner.must_spawn(logger_task(class));
+        // This allows for serial usb debug logs through the same (only) USB connection on the pi pico
+        let cdc_state = CDC_STATE_CELL.init(cdc_acm::State::new());
+        let cdc_acm_class = CdcAcmClass::new(&mut builder, cdc_state, 64);
+
+        // Build and spawn both of the tasks for the USB device
+        let usb = builder.build();
+        spawner.must_spawn(usb_task(usb));
+        spawner.must_spawn(logger_task(cdc_acm_class));
+
+        return Self { serial };
+    }
 }

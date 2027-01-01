@@ -1,4 +1,7 @@
-use cyw43::{aligned_bytes, bluetooth};
+use bt_hci::controller::ExternalController;
+use cortex_m::singleton;
+use cyw43::aligned_bytes;
+use cyw43::bluetooth::BtDriver;
 use cyw43_pio::{DEFAULT_CLOCK_DIVIDER, PioSpi};
 use embassy_executor::Spawner;
 use embassy_rp::dma::ChannelInstance;
@@ -8,12 +11,22 @@ use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
 use embassy_rp::pio::Pio;
 use embassy_rp::{Peri, dma};
 use static_cell::StaticCell;
+use trouble_host::prelude::DefaultPacketPool;
+use trouble_host::{Address, HostResources};
 
 use crate::Irqs;
-use crate::pico::Cyw43Pio;
+use crate::pico::BLE_CTRL_SLOTS;
 
-// Static memory that will be used for the entire program lifecycle by the cyw43 chip once initialized
-static STATE: StaticCell<cyw43::State> = StaticCell::new();
+/**
+ * Types to make certain function definations and types more readable / generic elsewhere
+ */
+pub type Cyw43Pio = PIO0;
+
+pub struct Cyw43Driver {
+    pub net_driver: cyw43::NetDriver<'static>,
+    pub bt_driver: ExternalController<BtDriver<'static>, BLE_CTRL_SLOTS>,
+    pub ctrl: cyw43::Control<'static>,
+}
 
 // See Section 2.1. Pico 2 W pinout in the datasheet for why we use these pins
 // https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008304-DS-4-pico-2-w-datasheet.pdf
@@ -47,63 +60,65 @@ async fn cyw43_task(
     runner.run().await
 }
 
-pub async fn init_cyw43_chip<D>(
-    spawner: &Spawner,
-    resources: Cyw43Resources<'static, D>,
-) -> (
-    cyw43::NetDriver<'static>,
-    bluetooth::BtDriver<'static>,
-    cyw43::Control<'static>,
-)
-where
-    D: ChannelInstance,
-    Irqs: Binding<D::Interrupt, dma::InterruptHandler<D>>,
-{
-    let Cyw43Resources {
-        pwr,
-        dio,
-        cs,
-        clk,
-        mut pio,
-        dma,
-        irq,
-    } = resources;
+impl Cyw43Driver {
+    pub async fn new<D>(spawner: &Spawner, resources: Cyw43Resources<'static, D>) -> Self
+    where
+        D: ChannelInstance,
+        Irqs: Binding<D::Interrupt, dma::InterruptHandler<D>>,
+    {
+        // Static memory that will be used for the entire program lifecycle by the cyw43 chip once initialized
+        static STATE: StaticCell<cyw43::State> = StaticCell::new();
 
-    // We need to manually load the wifi firmware from embassy-rp upstream onto the RAM
-    // I think this is a licensing thing with cyw43 firmware redistribution lol
-    let fw = aligned_bytes!("../../cyw43-firmware/43439A0.bin");
-    let clm = aligned_bytes!("../../cyw43-firmware/43439A0_clm.bin");
-    let nvram = aligned_bytes!("../../cyw43-firmware/nvram_rp2040.bin");
-    let bt = aligned_bytes!("../../cyw43-firmware/43439A0_btfw.bin");
+        let Cyw43Resources {
+            pwr,
+            dio,
+            cs,
+            clk,
+            mut pio,
+            dma,
+            irq,
+        } = resources;
 
-    // These are hardware level pins from the rp235x, this is just how we init it based on the manual
-    let pwr = Output::new(pwr, Level::Low);
-    let cs = Output::new(cs, Level::High);
-    let dma_ch = dma::Channel::new(dma, irq);
-    let spi = PioSpi::new(
-        &mut pio.common,
-        pio.sm0,
-        DEFAULT_CLOCK_DIVIDER,
-        pio.irq0,
-        cs,
-        dio,
-        clk,
-        dma_ch,
-    );
+        // We need to manually load the wifi firmware from embassy-rp upstream onto the RAM
+        // I think this is a licensing thing with cyw43 firmware redistribution lol
+        let fw = aligned_bytes!("../../cyw43-firmware/43439A0.bin");
+        let clm = aligned_bytes!("../../cyw43-firmware/43439A0_clm.bin");
+        let nvram = aligned_bytes!("../../cyw43-firmware/nvram_rp2040.bin");
+        let bt = aligned_bytes!("../../cyw43-firmware/43439A0_btfw.bin");
 
-    // We create a new static state which will be used forever by the background processes
-    // We also create a bluetooth handler here so we can have the setup wizard always running in the background
-    let state = STATE.init(cyw43::State::new());
-    let (net_device, bt_device, mut control, runner) =
-        cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
+        // These are hardware level pins from the rp235x, this is just how we init it based on the manual
+        let pwr = Output::new(pwr, Level::Low);
+        let cs = Output::new(cs, Level::High);
+        let dma_ch = dma::Channel::new(dma, irq);
+        let spi = PioSpi::new(
+            &mut pio.common,
+            pio.sm0,
+            DEFAULT_CLOCK_DIVIDER,
+            pio.irq0,
+            cs,
+            dio,
+            clk,
+            dma_ch,
+        );
 
-    // Finally spawn all of the background tasks and return our initialized drivers
-    spawner.must_spawn(cyw43_task(runner));
-    control.init(clm).await;
+        // We create a new static state which will be used forever by the background processes
+        // We also create a bluetooth handler here so we can have the setup wizard always running in the background
+        let state = STATE.init(cyw43::State::new());
+        let (net_driver, bt_driver, mut ctrl, runner) =
+            cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
+        let bt_driver = ExternalController::new(bt_driver);
 
-    control
-        .set_power_management(cyw43::PowerManagementMode::PowerSave)
-        .await;
+        // Finally spawn all of the background tasks and return our initialized drivers
+        spawner.must_spawn(cyw43_task(runner));
+        ctrl.init(clm).await;
 
-    return (net_device, bt_device, control);
+        ctrl.set_power_management(cyw43::PowerManagementMode::PowerSave)
+            .await;
+
+        return Self {
+            net_driver,
+            bt_driver,
+            ctrl,
+        };
+    }
 }

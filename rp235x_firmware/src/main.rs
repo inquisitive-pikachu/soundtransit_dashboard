@@ -5,6 +5,7 @@ mod drivers;
 mod pico;
 mod setup;
 
+use cortex_m::interrupt::Mutex;
 use cyw43::JoinOptions;
 use defmt_rtt as _;
 use embassy_rp::{
@@ -24,7 +25,10 @@ use sequential_storage::{
     map::{MapConfig, MapStorage},
 };
 
-use crate::drivers::cyw43::Cyw43Resources;
+use crate::drivers::{
+    cyw43::{Cyw43Driver, Cyw43Resources},
+    usb::UsbDriver,
+};
 
 // Program metadata for `picotool info`.
 #[unsafe(link_section = ".bi_entries")]
@@ -49,8 +53,8 @@ async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
     let pio = Pio::new(p.PIO0, Irqs);
 
-    drivers::usb::init_usb_device(&spawner, p.USB).await;
-    let (net_device, bt_device, mut control) = drivers::cyw43::init_cyw43_chip(
+    let usb = UsbDriver::new(&spawner, p.USB).await;
+    let cyw43 = Cyw43Driver::new(
         &spawner,
         Cyw43Resources {
             pwr: p.PIN_23,
@@ -65,38 +69,26 @@ async fn main(spawner: Spawner) {
     .await;
 
     // Example: Turn on the onboard LED (connected to CYW43 GPIO 0)
-    control.gpio_set(0, true).await;
-
-    let flash = Flash::new(p.FLASH, p.DMA_CH1, Irqs);
-    let mut cfg_storage = MapStorage::<u8, _, _>::new(
-        flash,
-        const { MapConfig::new(pico::CFG_FLASH_RANGE) },
-        Cache::new_uncached(),
-    );
+    cyw43.ctrl.gpio_set(0, true).await;
 
     let mut rng = Trng::new(p.TRNG, Irqs, trng::Config::default());
-    let cfg = setup::wizard::setup_dashboard_config(
-        &spawner,
-        net_device,
-        &mut control,
-        &mut cfg_storage,
-        &mut rng,
-    )
-    .await
-    .unwrap();
+    let cfg = setup::wizard::setup_dashboard_config(&spawner, &cyw43, &mut cfg_storage, &mut rng)
+        .await
+        .unwrap();
 
-    control
+    cyw43
+        .ctrl
         .join(&cfg.wifi.ssid, JoinOptions::new(cfg.wifi.pwd.as_bytes()))
         .await;
 
     let delay = Duration::from_millis(250);
     loop {
         log::info!("led on!");
-        control.gpio_set(0, true).await;
+        cyw43.ctrl.gpio_set(0, true).await;
         Timer::after(delay).await;
 
         log::info!("led off!");
-        control.gpio_set(0, false).await;
+        cyw43.ctrl.gpio_set(0, false).await;
         Timer::after(delay).await;
     }
 }
