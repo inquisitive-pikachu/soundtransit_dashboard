@@ -8,7 +8,7 @@ use embassy_rp::{
 
 pub mod drivers;
 pub mod macros;
-pub mod pico;
+pub mod constants;
 pub mod setup;
 
 // Program metadata for `picotool info`.

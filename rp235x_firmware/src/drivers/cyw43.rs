@@ -1,4 +1,4 @@
-use crate::pico::{BT_CONNECTIONS_MAX, BT_CTRL_SLOTS, BT_L2CAP_CHANNELS_MAX};
+use crate::constants::{BT_CONNECTIONS_MAX, BT_CTRL_SLOTS, BT_L2CAP_CHANNELS_MAX};
 use crate::setup::wizard::WifiCredentials;
 use bt_hci::controller::ExternalController;
 use cyw43::bluetooth::{BtDriver, Error};

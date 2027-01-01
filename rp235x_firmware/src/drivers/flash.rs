@@ -7,7 +7,7 @@ use embassy_rp::{
 };
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use pico::FLASH_SIZE;
+use constants::PICO_FLASH_SIZE;
 use sequential_storage::{
     cache::{Cache, Uncached},
     map::{MapConfig, MapStorage},
@@ -15,7 +15,7 @@ use sequential_storage::{
 use serde::de::DeserializeOwned;
 use serde_json_core::{de, ser};
 
-use crate::{Irqs, make_static, pico};
+use crate::{Irqs, make_static, constants};
 
 const TRANSACTION_BUFFER_SIZE: usize = 4096;
 
@@ -26,7 +26,7 @@ pub enum FlashKey {
 }
 
 type FlashCache = Cache<Uncached, Uncached, Uncached, u8>;
-type FlashStorage = Flash<'static, FLASH, Async, FLASH_SIZE>;
+type FlashStorage = Flash<'static, FLASH, Async, PICO_FLASH_SIZE>;
 type FlashMap = MapStorage<u8, FlashStorage, FlashCache>;
 type FlashStorageMutex = Mutex<CriticalSectionRawMutex, FlashMap>;
 
@@ -44,7 +44,7 @@ impl FlashDriver {
         let flash = Flash::new(fp, dma, Irqs);
         let cfg_storage = MapStorage::<u8, _, _>::new(
             flash,
-            const { MapConfig::new(pico::CFG_FLASH_RANGE) },
+            const { MapConfig::new(constants::CFG_FLASH_RANGE) },
             Cache::new_uncached(),
         );
 
