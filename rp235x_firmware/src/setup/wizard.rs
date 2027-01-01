@@ -1,67 +1,66 @@
-use crate::drivers::cyw43::{BleDriver, Cyw43Driver};
-use crate::drivers::flash::{self, FlashDriver, FlashKey};
-use crate::pico::{BLE_CONNECTIONS_MAX, BLE_CTRL_SLOTS, BLE_L2CAP_CHANNELS_MAX};
-use bt_hci::controller::ExternalController;
-use cyw43::JoinOptions;
-use cyw43::bluetooth::{BtDriver, Error};
+use crate::drivers::cyw43::{BtPeripheral, Cyw43Driver};
+use crate::drivers::flash::{FlashDriver, FlashKey};
+use cyw43::bluetooth::Error;
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either, select};
-use embassy_net::tcp::TcpSocket;
-use embassy_net::{Config, Ipv4Cidr, StackResources, StaticConfigV4};
-use embassy_rp::flash::{Async, Flash};
-use embassy_rp::peripherals::{FLASH, TRNG};
-use embassy_rp::trng::Trng;
-use embassy_time::{Duration, Timer};
-use heapless::Vec;
-use sequential_storage::cache::{Cache, Uncached};
-use sequential_storage::map::MapStorage;
+use embassy_time::Timer;
 use serde::{Deserialize, Serialize};
-use static_cell::StaticCell;
-use trouble_host::peripheral::Peripheral;
-use trouble_host::prelude::{DefaultPacketPool, Runner};
-use trouble_host::{Address, Host, HostResources};
 
 const MAX_SSID_OR_PWD_LENGTH: usize = 128;
-const CFG_STORAGE_KEY: u8 = 0;
 
 pub struct SetupWizard {
-    wifi: WifiCredentials,
+    wifi: Option<WifiCredentials>,
+    cyw43: Cyw43Driver,
+    flash: FlashDriver,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Default, Debug)]
 pub struct WifiCredentials {
     pub ssid: heapless::String<MAX_SSID_OR_PWD_LENGTH>,
     pub pwd: heapless::String<MAX_SSID_OR_PWD_LENGTH>,
 }
 
 #[embassy_executor::task]
-async fn ble_server_task(mut cyw43: Cyw43Driver, storage: FlashDriver) -> ! {
+async fn ble_server_task(cyw43: Cyw43Driver, storage: FlashDriver) -> ! {
     loop {
-        cyw43.run_ble_task(ble_server_task, storage);
-        Timer::after_secs(1);
+        cyw43.run_ble_task(ble_setup_wizard, storage).await;
+        Timer::after_secs(1).await;
     }
 }
 
 async fn ble_setup_wizard(
-    peripheral: &mut Peripheral<
-        'static,
-        ExternalController<BtDriver<'static>, BLE_CTRL_SLOTS>,
-        DefaultPacketPool,
-    >,
-    storage: FlashDriver,
+    _peripheral: &mut BtPeripheral,
+    _storage: FlashDriver,
 ) -> Result<(), Error> {
-    loop {}
+    loop {
+        Timer::after_secs(1).await;
+    }
 }
 
 impl SetupWizard {
     pub async fn new(spawner: &Spawner, cyw43: Cyw43Driver, flash: FlashDriver) -> Self {
-        let (wifi, _) = flash
+        let res = flash
             .read_flash::<WifiCredentials>(FlashKey::WifiCredentials)
-            .await
-            .unwrap();
+            .await;
 
-        spawner.must_spawn(ble_server_task(cyw43, flash));
-        
-        return Self { wifi };
+        let wifi = match res {
+            Ok((wifi, _)) => Some(wifi),
+            Err(e) => {
+                log::error!("Failed to read credentials from flash with error {:?}", e);
+                None
+            }
+        };
+
+        spawner.must_spawn(ble_server_task(cyw43.clone(), flash));
+
+        return Self { wifi, cyw43, flash };
+    }
+
+    pub async fn reload_config(&self) {
+        if let Some(wifi) = &self.wifi {
+            match self.cyw43.connect_wifi(&wifi).await {
+                Ok(_) => log::info!("Successfully connected to network {}", wifi.ssid),
+                Err(e) => log::warn!("Failed to join network {} with error {:?}", wifi.ssid, e),
+            };
+        }
     }
 }

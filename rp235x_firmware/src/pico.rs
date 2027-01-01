@@ -10,11 +10,11 @@ pub const CFG_FLASH_RANGE: Range<u32> = 0x200000..0x202000;
 /**
  * Bluetooth configuration constants, used for the configuration wizard
  */
-pub const BLE_CTRL_SLOTS: usize = 8;
+pub const BT_CTRL_SLOTS: usize = 8;
 
 // Only one device should be allowed to write configurations at a time
-pub const BLE_CONNECTIONS_MAX: usize = 1;
+pub const BT_CONNECTIONS_MAX: usize = 1;
 
 // Minimal number of channels since we just need to write configs to device
 // Using two channels for Signal + att
-pub const BLE_L2CAP_CHANNELS_MAX: usize = 2;
+pub const BT_L2CAP_CHANNELS_MAX: usize = 2;

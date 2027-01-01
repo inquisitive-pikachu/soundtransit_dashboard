@@ -9,9 +9,10 @@ use static_cell::StaticCell;
 
 use crate::Irqs;
 
+#[derive(Clone, Copy)]
 pub struct UsbDriver {
     // God given serial of the pico, has to match the hardware level or breaks pico-tool
-    serial: &'static heapless::String<16>,
+    _serial: &'static heapless::String<16>,
 }
 
 /**
@@ -67,6 +68,6 @@ impl UsbDriver {
         spawner.must_spawn(usb_task(usb));
         spawner.must_spawn(logger_task(cdc_acm_class));
 
-        return Self { serial };
+        return Self { _serial: serial };
     }
 }

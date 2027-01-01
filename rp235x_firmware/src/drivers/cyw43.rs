@@ -1,4 +1,4 @@
-use crate::pico::{BLE_CONNECTIONS_MAX, BLE_CTRL_SLOTS, BLE_L2CAP_CHANNELS_MAX};
+use crate::pico::{BT_CONNECTIONS_MAX, BT_CTRL_SLOTS, BT_L2CAP_CHANNELS_MAX};
 use crate::setup::wizard::WifiCredentials;
 use bt_hci::controller::ExternalController;
 use cyw43::bluetooth::{BtDriver, Error};
@@ -23,22 +23,25 @@ use crate::Irqs;
 use crate::drivers::flash::FlashDriver;
 
 /**
- * Types to make certain function definations and types more readable / generic elsewhere
+ * Types to make certain function definations and types more readable / generic elsewhere in the module
  */
 pub type Cyw43Pio = PIO0;
 
-pub type BleStack =
-    Stack<'static, ExternalController<BtDriver<'static>, BLE_CTRL_SLOTS>, DefaultPacketPool>;
-pub type BleDriver = Host<
-    'static,
-    trouble_host::prelude::ExternalController<cyw43::bluetooth::BtDriver<'static>, BLE_CTRL_SLOTS>,
-    trouble_host::prelude::DefaultPacketPool,
->;
+type BtController = ExternalController<BtDriver<'static>, BT_CTRL_SLOTS>;
+type BtHostResources = HostResources<DefaultPacketPool, BT_CONNECTIONS_MAX, BT_L2CAP_CHANNELS_MAX>;
+type BtStack = Stack<'static, BtController, DefaultPacketPool>;
+type BtHost = Host<'static, BtController, DefaultPacketPool>;
+type Control = Mutex<CriticalSectionRawMutex, cyw43::Control<'static>>;
+type Bluetooth = Mutex<CriticalSectionRawMutex, BtHost>;
+type Network = Mutex<CriticalSectionRawMutex, cyw43::NetDriver<'static>>;
 
+pub type BtPeripheral = Peripheral<'static, BtController, DefaultPacketPool>;
+
+#[derive(Clone, Copy)]
 pub struct Cyw43Driver {
-    net_driver: Mutex<CriticalSectionRawMutex, cyw43::NetDriver<'static>>,
-    ble_driver: Mutex<CriticalSectionRawMutex, BleDriver>,
-    ctrl: Mutex<CriticalSectionRawMutex, cyw43::Control<'static>>,
+    _net_driver: &'static Network,
+    ble_driver: &'static Bluetooth,
+    ctrl: &'static Control,
 }
 
 pub enum Led {
@@ -86,10 +89,11 @@ impl Cyw43Driver {
     {
         // Static memory that will be used for the entire program lifecycle by the cyw43 chip once initialized
         static STATE: StaticCell<cyw43::State> = StaticCell::new();
-        static BLE_STACK: StaticCell<BleStack> = StaticCell::new();
-        static HOST_RESOURCES: StaticCell<
-            HostResources<DefaultPacketPool, BLE_CONNECTIONS_MAX, BLE_L2CAP_CHANNELS_MAX>,
-        > = StaticCell::new();
+        static BLE_STACK: StaticCell<BtStack> = StaticCell::new();
+        static HOST_RESOURCES: StaticCell<BtHostResources> = StaticCell::new();
+        static NET_DRIVER: StaticCell<Network> = StaticCell::new();
+        static BLUETOOTH_DRIVER: StaticCell<Bluetooth> = StaticCell::new();
+        static CONTROL: StaticCell<Control> = StaticCell::new();
 
         let Cyw43Resources {
             pwr,
@@ -131,7 +135,6 @@ impl Cyw43Driver {
         let bt_driver = ExternalController::new(bt_driver);
 
         let address: Address = Address::random([0xff, 0x8f, 0x1a, 0x05, 0xe4, 0xff]);
-
         let resources = HOST_RESOURCES.init(HostResources::new());
         let stack =
             BLE_STACK.init(trouble_host::new(bt_driver, resources).set_random_address(address));
@@ -144,18 +147,18 @@ impl Cyw43Driver {
         ctrl.set_power_management(cyw43::PowerManagementMode::PowerSave)
             .await;
 
-        let net_driver = Mutex::new(net_driver);
-        let ble_driver = Mutex::new(ble_driver);
-        let ctrl = Mutex::new(ctrl);
-        
+        let net_driver = NET_DRIVER.init(Mutex::new(net_driver));
+        let ble_driver = BLUETOOTH_DRIVER.init(Mutex::new(ble_driver));
+        let ctrl = CONTROL.init(Mutex::new(ctrl));
+
         return Self {
-            net_driver,
+            _net_driver: net_driver,
             ble_driver,
             ctrl,
         };
     }
 
-    pub async fn blink(self, led: Led) {
+    pub async fn blink(&self, led: Led) {
         let mut ctrl = self.ctrl.lock().await;
         match led {
             Led::On => ctrl.gpio_set(0, true).await,
@@ -163,22 +166,26 @@ impl Cyw43Driver {
         }
     }
 
-    pub async fn connect_wifi(self, wifi: &WifiCredentials) -> Result<(), JoinError> {
+    pub async fn connect_wifi(&self, wifi: &WifiCredentials) -> Result<(), JoinError> {
         let mut ctrl = self.ctrl.lock().await;
         return ctrl
             .join(&wifi.ssid, JoinOptions::new(wifi.pwd.as_bytes()))
             .await;
     }
 
-    pub async fn run_ble_task(self, mut task: impl AsyncFnMut(&mut Peripheral<'static, ExternalController<BtDriver<'static>, BLE_CTRL_SLOTS>, DefaultPacketPool>, FlashDriver) -> Result<(), Error>, storage: FlashDriver) {
+    pub async fn run_ble_task(
+        &self,
+        mut task: impl AsyncFnMut(&mut BtPeripheral, FlashDriver) -> Result<(), Error>,
+        storage: FlashDriver,
+    ) {
         let mut ble_driver = self.ble_driver.lock().await;
+        let Host {
+            ref mut runner,
+            ref mut peripheral,
+            ..
+        } = *ble_driver;
 
-        match select(
-            ble_driver.runner.run(),
-            task(&mut ble_driver.peripheral, storage),
-        )
-        .await
-        {
+        match select(runner.run(), task(peripheral, storage)).await {
             Either::First(Err(e)) => {
                 log::error!("BLE host stack failed with error {:?}. ", e);
             }
@@ -186,12 +193,11 @@ impl Cyw43Driver {
                 log::error!("BLE task failed with error {:?}", e);
             }
             Either::First(Ok(())) => {
-                log::warn!("BLE host stack quit unexpectedly without errors")
+                log::warn!("BLE host stack quit unexpectedly without errors");
             }
             Either::Second(Ok(())) => {
-                log::warn!("BLE task quit unexpectedly without errors")
+                log::warn!("BLE task quit unexpectedly without errors");
             }
         }
     }
-    
 }

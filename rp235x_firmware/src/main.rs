@@ -5,13 +5,11 @@ mod drivers;
 mod pico;
 mod setup;
 
-use cyw43::JoinOptions;
 use defmt_rtt as _;
 use embassy_rp::{
     bind_interrupts, dma,
-    peripherals::{DMA_CH0, DMA_CH1, PIO0, TRNG, USB},
+    peripherals::{DMA_CH0, DMA_CH1, PIO0, USB},
     pio::{self, Pio},
-    trng::{self, Trng},
     usb,
 };
 use panic_probe as _;
@@ -43,7 +41,6 @@ bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
     USBCTRL_IRQ => usb::InterruptHandler<USB>;
-    TRNG_IRQ => trng::InterruptHandler<TRNG>;
 });
 
 #[embassy_executor::main]
@@ -51,9 +48,9 @@ async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
     let pio = Pio::new(p.PIO0, Irqs);
 
-    let usb = UsbDriver::new(&spawner, p.USB).await;
+    let _ = UsbDriver::new(&spawner, p.USB).await;
     let flash = FlashDriver::new(p.FLASH, p.DMA_CH1).await;
-    let mut cyw43 = Cyw43Driver::new(
+    let cyw43 = Cyw43Driver::new(
         &spawner,
         Cyw43Resources {
             pwr: p.PIN_23,
@@ -67,7 +64,8 @@ async fn main(spawner: Spawner) {
     )
     .await;
 
-    let wizard = SetupWizard::new(&spawner, cyw43, flash).await;
+    let wizard = SetupWizard::new(&spawner, cyw43.clone(), flash).await;
+    wizard.reload_config().await;
 
     let delay = Duration::from_millis(250);
     loop {
@@ -76,7 +74,7 @@ async fn main(spawner: Spawner) {
         Timer::after(delay).await;
 
         log::info!("led off!");
-        cyw43.blink(Led::On).await;
+        cyw43.blink(Led::Off).await;
         Timer::after(delay).await;
     }
 }

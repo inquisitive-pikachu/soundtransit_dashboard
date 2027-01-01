@@ -23,19 +23,16 @@ const TRANSACTION_BUFFER_SIZE: usize = 4096;
 #[repr(u8)]
 #[derive(Copy, Clone)]
 pub enum FlashKey {
-    WifiCredentials = 1,
-    StopConfiguration = 2,
+    WifiCredentials = 0,
 }
 
-type FlashStorage = MapStorage<
-    u8,
-    Flash<'static, FLASH, Async, FLASH_SIZE>,
-    Cache<Uncached, Uncached, Uncached, u8>,
->;
+type FlashCache = Cache<Uncached, Uncached, Uncached, u8>;
+type FlashStorage = Flash<'static, FLASH, Async, FLASH_SIZE>;
+type FlashMap = MapStorage<u8, FlashStorage, FlashCache>;
 
 #[derive(Clone, Copy)]
 pub struct FlashDriver {
-    flash_storage: &'static Mutex<CriticalSectionRawMutex, FlashStorage>,
+    flash_storage: &'static Mutex<CriticalSectionRawMutex, FlashMap>,
 }
 
 impl FlashDriver {
@@ -44,7 +41,7 @@ impl FlashDriver {
         D: ChannelInstance,
         Irqs: Binding<D::Interrupt, dma::InterruptHandler<D>>,
     {
-        static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, FlashStorage>> = StaticCell::new();
+        static FLASH: StaticCell<Mutex<CriticalSectionRawMutex, FlashMap>> = StaticCell::new();
 
         let flash = Flash::new(fp, dma, Irqs);
         let cfg_storage = MapStorage::<u8, _, _>::new(
@@ -59,7 +56,7 @@ impl FlashDriver {
     }
 
     pub async fn read_flash<T: DeserializeOwned>(
-        self,
+        &self,
         key: FlashKey,
     ) -> Result<(T, usize), de::Error> {
         let mut flash = self.flash_storage.lock().await;
@@ -80,7 +77,7 @@ impl FlashDriver {
     }
 
     pub async fn write_flash<'a, T: serde::Serialize + core::fmt::Debug>(
-        self,
+        &self,
         key: FlashKey,
         item: T,
     ) -> Result<(), ser::Error> {
