@@ -67,7 +67,7 @@ async fn main(spawner: Spawner) {
     )
     .await;
 
-    let wizard = SetupWizard::new(&spawner, cyw43.ble_driver, flash).await;
+    let wizard = SetupWizard::new(&spawner, cyw43, flash).await;
 
     let delay = Duration::from_millis(250);
     loop {

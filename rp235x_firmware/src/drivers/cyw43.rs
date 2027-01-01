@@ -12,6 +12,8 @@ use embassy_rp::interrupt::typelevel::Binding;
 use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
 use embassy_rp::pio::Pio;
 use embassy_rp::{Peri, dma};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::mutex::Mutex;
 use static_cell::StaticCell;
 use trouble_host::peripheral::Peripheral;
 use trouble_host::prelude::DefaultPacketPool;
@@ -34,9 +36,9 @@ pub type BleDriver = Host<
 >;
 
 pub struct Cyw43Driver {
-    net_driver: cyw43::NetDriver<'static>,
-    pub ble_driver: BleDriver,
-    ctrl: cyw43::Control<'static>,
+    net_driver: Mutex<CriticalSectionRawMutex, cyw43::NetDriver<'static>>,
+    ble_driver: Mutex<CriticalSectionRawMutex, BleDriver>,
+    ctrl: Mutex<CriticalSectionRawMutex, cyw43::Control<'static>>,
 }
 
 pub enum Led {
@@ -142,6 +144,10 @@ impl Cyw43Driver {
         ctrl.set_power_management(cyw43::PowerManagementMode::PowerSave)
             .await;
 
+        let net_driver = Mutex::new(net_driver);
+        let ble_driver = Mutex::new(ble_driver);
+        let ctrl = Mutex::new(ctrl);
+        
         return Self {
             net_driver,
             ble_driver,
@@ -149,17 +155,43 @@ impl Cyw43Driver {
         };
     }
 
-    pub async fn blink(&mut self, led: Led) {
+    pub async fn blink(self, led: Led) {
+        let mut ctrl = self.ctrl.lock().await;
         match led {
-            Led::On => self.ctrl.gpio_set(0, true).await,
-            Led::Off => self.ctrl.gpio_set(0, false).await,
+            Led::On => ctrl.gpio_set(0, true).await,
+            Led::Off => ctrl.gpio_set(0, false).await,
         }
     }
 
-    pub async fn connect_wifi(&mut self, wifi: &WifiCredentials) -> Result<(), JoinError> {
-        return self
-            .ctrl
+    pub async fn connect_wifi(self, wifi: &WifiCredentials) -> Result<(), JoinError> {
+        let mut ctrl = self.ctrl.lock().await;
+        return ctrl
             .join(&wifi.ssid, JoinOptions::new(wifi.pwd.as_bytes()))
             .await;
     }
+
+    pub async fn run_ble_task(self, mut task: impl AsyncFnMut(&mut Peripheral<'static, ExternalController<BtDriver<'static>, BLE_CTRL_SLOTS>, DefaultPacketPool>, FlashDriver) -> Result<(), Error>, storage: FlashDriver) {
+        let mut ble_driver = self.ble_driver.lock().await;
+
+        match select(
+            ble_driver.runner.run(),
+            task(&mut ble_driver.peripheral, storage),
+        )
+        .await
+        {
+            Either::First(Err(e)) => {
+                log::error!("BLE host stack failed with error {:?}. ", e);
+            }
+            Either::Second(Err(e)) => {
+                log::error!("BLE task failed with error {:?}", e);
+            }
+            Either::First(Ok(())) => {
+                log::warn!("BLE host stack quit unexpectedly without errors")
+            }
+            Either::Second(Ok(())) => {
+                log::warn!("BLE task quit unexpectedly without errors")
+            }
+        }
+    }
+    
 }

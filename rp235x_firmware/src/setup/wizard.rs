@@ -35,27 +35,9 @@ pub struct WifiCredentials {
 }
 
 #[embassy_executor::task]
-async fn ble_server_task(mut ble_driver: BleDriver, storage: FlashDriver) -> ! {
+async fn ble_server_task(mut cyw43: Cyw43Driver, storage: FlashDriver) -> ! {
     loop {
-        match select(
-            ble_driver.runner.run(),
-            ble_setup_wizard(&mut ble_driver.peripheral, storage),
-        )
-        .await
-        {
-            Either::First(Err(e)) => {
-                log::error!("BLE host stack failed with error {:?}. ", e);
-            }
-            Either::Second(Err(e)) => {
-                log::error!("BLE task failed with error {:?}", e);
-            }
-            Either::First(Ok(())) => {
-                log::warn!("BLE host stack quit unexpectedly without errors")
-            }
-            Either::Second(Ok(())) => {
-                log::warn!("BLE task quit unexpectedly without errors")
-            }
-        }
+        cyw43.run_ble_task(ble_server_task, storage);
         Timer::after_secs(1);
     }
 }
@@ -72,13 +54,13 @@ async fn ble_setup_wizard(
 }
 
 impl SetupWizard {
-    pub async fn new(spawner: &Spawner, ble_driver: BleDriver, flash: FlashDriver) -> Self {
+    pub async fn new(spawner: &Spawner, cyw43: Cyw43Driver, flash: FlashDriver) -> Self {
         let (wifi, _) = flash
             .read_flash::<WifiCredentials>(FlashKey::WifiCredentials)
             .await
             .unwrap();
 
-        spawner.must_spawn(ble_server_task(ble_driver, flash));
+        spawner.must_spawn(ble_server_task(cyw43, flash));
         
         return Self { wifi };
     }
