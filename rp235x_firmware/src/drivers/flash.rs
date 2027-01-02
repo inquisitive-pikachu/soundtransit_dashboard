@@ -7,7 +7,7 @@ use embassy_rp::{
 };
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
-use constants::PICO_FLASH_SIZE;
+use crate::{PICO_FLASH_SIZE, CFG_FLASH_RANGE};
 use sequential_storage::{
     cache::{Cache, Uncached},
     map::{MapConfig, MapStorage},
@@ -15,7 +15,7 @@ use sequential_storage::{
 use serde::de::DeserializeOwned;
 use serde_json_core::{de, ser};
 
-use crate::{Irqs, make_static, constants};
+use crate::{Irqs, make_static};
 
 const TRANSACTION_BUFFER_SIZE: usize = 4096;
 
@@ -25,6 +25,11 @@ pub enum FlashKey {
     WifiCredentials = 0,
 }
 
+/* ----------------------------------------------------------------------------
+ * Types used outside this module to make certain function definations more 
+ * readable
+ * ----------------------------------------------------------------------------
+ */
 type FlashCache = Cache<Uncached, Uncached, Uncached, u8>;
 type FlashStorage = Flash<'static, FLASH, Async, PICO_FLASH_SIZE>;
 type FlashMap = MapStorage<u8, FlashStorage, FlashCache>;
@@ -36,6 +41,9 @@ pub struct FlashDriver {
 }
 
 impl FlashDriver {
+    /**
+     * Creates a new FlashDriver instance using the Flash and DMA peripherals
+     */
     pub async fn new<D>(fp: Peri<'static, FLASH>, dma: Peri<'static, D>) -> Self
     where
         D: ChannelInstance,
@@ -44,7 +52,7 @@ impl FlashDriver {
         let flash = Flash::new(fp, dma, Irqs);
         let cfg_storage = MapStorage::<u8, _, _>::new(
             flash,
-            const { MapConfig::new(constants::CFG_FLASH_RANGE) },
+            const { MapConfig::new(CFG_FLASH_RANGE) },
             Cache::new_uncached(),
         );
 
@@ -53,6 +61,17 @@ impl FlashDriver {
         return Self { flash_storage };
     }
 
+   /**
+     * Read deserializable struct to flash memory on the rp235x
+     * 
+     * ### Arguments
+     * 
+     * * `key` - The enum which is to be read to disk
+     * 
+     * ### Returns
+     * 
+     * Result containing owned structure or error
+     */
     pub async fn read_flash<T: DeserializeOwned>(
         &self,
         key: FlashKey,
@@ -74,19 +93,32 @@ impl FlashDriver {
         };
     }
 
-    pub async fn write_flash<'a, T: serde::Serialize + core::fmt::Debug>(
+    /**
+     * Write serializable struct to flash memory on the rp235x
+     * 
+     * ### Arguments
+     * 
+     * * `key` - The enum which is to be written to disk
+     * * `item` - The serializable struct to write to disk
+     * 
+     * ### Returns
+     * 
+     * Result indicating success or error of writing to disk
+     */
+    pub async fn write_flash<T: serde::Serialize + core::fmt::Debug>(
         &self,
         key: FlashKey,
         item: T,
     ) -> Result<(), ser::Error> {
+        // Serialize to binary
         let mut flash = self.flash_storage.lock().await;
-
         let mut buf = [0u8; TRANSACTION_BUFFER_SIZE];
         let len: usize = match serde_json_core::to_slice(&item, &mut buf) {
             Ok(len) => len,
             Err(_) => return Err(serde_json_core::ser::Error::BufferFull),
         };
 
+        // Write to disk
         let mut storage_buf = [0u8; TRANSACTION_BUFFER_SIZE];
         match flash
             .store_item(&mut storage_buf, &(key as u8), &&buf[..len])

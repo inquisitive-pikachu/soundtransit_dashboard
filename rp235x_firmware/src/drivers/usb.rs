@@ -10,7 +10,6 @@ use crate::{Irqs, make_static};
 
 #[derive(Clone, Copy)]
 pub struct UsbDriver {
-    // God given serial of the pico, has to match the hardware level or breaks pico-tool
     _serial: &'static heapless::String<16>,
 }
 
@@ -30,13 +29,11 @@ pub async fn logger_task(class: CdcAcmClass<'static, usb::Driver<'static, USB>>)
     embassy_usb_logger::with_class!(1024, log::LevelFilter::Debug, class).await
 }
 
-/**
- * The purpose of this is to manually set up USB serial output alongside configuring the
- * USB device to actually be recognized by pico-tool in such a way that the force flash option
- * actually works and allows us to do a flash without unplugging the device and physically
- * putting it into BOOTSEL mode which is super annoying for development.
- */
 impl UsbDriver {
+    /**
+     * Create a new instance of the USB driver which enabled serial logging over USB device
+     * and allows for pico-tool hot reloads of the firmware
+     */
     pub async fn new(spawner: &Spawner, usb: Peri<'static, USB>) -> Self {
         let driver = usb::Driver::new(usb, Irqs);
 
@@ -45,22 +42,18 @@ impl UsbDriver {
         config.manufacturer = Some("Raspberry Pi");
         config.product = Some("Pico 2w");
 
-        // This is actually incredible fuckuing important on the rp235x, if not set or if set incorrectly
-        // pico-tool will not be able to find the device and thus cannot have a tight `cargo flash-fw` loop
-        // You would have to unplug, enter bootsel and then reflash which sucks
+        // Set up USB serial number - incredibly important for picotool
         let chip_id = embassy_rp::otp::get_chipid().unwrap_or(0);
         let serial_string: heapless::String<16> = heapless::format!("{:016X}", chip_id).unwrap();
         let serial = make_static!(heapless::String<16>, serial_string);
         config.serial_number = Some(serial);
 
+        // Set up serial logging over USB
         let mut builder = build_usb_builder!(driver, config);
-
-        // This allows for serial usb debug logs through the same (only) USB connection on the pi pico
         let cdc_state = make_static!(cdc_acm::State<'static>, cdc_acm::State::new());
         let cdc_acm_class = CdcAcmClass::new(&mut builder, cdc_state, 64);
-
-        // Build and spawn both of the tasks for the USB device
         let usb = builder.build();
+
         spawner.must_spawn(usb_task(usb));
         spawner.must_spawn(logger_task(cdc_acm_class));
 

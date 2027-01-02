@@ -20,9 +20,11 @@ use rp235x_firmware::{
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
+    // Standard setup
     let p = embassy_rp::init(Default::default());
     let pio = Pio::new(p.PIO0, Irqs);
 
+    // Custom Drivers
     let _ = UsbDriver::new(&spawner, p.USB).await;
     let flash = FlashDriver::new(p.FLASH, p.DMA_CH1).await;
     let cyw43 = Cyw43Driver::new(
@@ -39,9 +41,11 @@ async fn main(spawner: Spawner) {
     )
     .await;
 
+    // BT Configuration Process
     let wizard = SetupWizard::new(&spawner, cyw43.clone(), flash).await;
     wizard.reload_config().await;
 
+    // Main App
     let delay = Duration::from_millis(250);
     loop {
         log::info!("led on!");

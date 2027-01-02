@@ -38,6 +38,7 @@ sequential-storage = "8.0"
 embedded-storage = "0.3"
 
 embassy-net = { version = "0.9.1", features = ["defmt", "tcp", "dhcpv4", "dns", "proto-ipv4","medium-ethernet"] }
+reqwless = { git = "https://github.com/embassy-rs/reqwless", default-features = false, features = ["embedded-tls"] }
 
 trouble-host = { version = "0.6", features = ["defmt", "gatt", "peripheral"] }
 bt-hci = { version = "0.8", features = ["defmt"] }

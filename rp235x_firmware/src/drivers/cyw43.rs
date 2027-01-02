@@ -1,4 +1,4 @@
-use crate::constants::{BT_CONNECTIONS_MAX, BT_CTRL_SLOTS, BT_L2CAP_CHANNELS_MAX};
+use crate::{BT_CONNECTIONS_MAX, BT_CTRL_SLOTS, BT_L2CAP_CHANNELS_MAX};
 use crate::setup::wizard::WifiCredentials;
 use bt_hci::controller::ExternalController;
 use cyw43::bluetooth::{BtDriver, Error};
@@ -10,7 +10,7 @@ use embassy_rp::dma::ChannelInstance;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::interrupt::typelevel::Binding;
 use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
-use embassy_rp::pio::Pio;
+use embassy_rp::pio::{Instance, Pio};
 use embassy_rp::{Peri, dma};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
@@ -19,13 +19,13 @@ use trouble_host::prelude::DefaultPacketPool;
 use trouble_host::{Address, Host, HostResources, Stack};
 
 use crate::drivers::flash::FlashDriver;
-use crate::{Irqs, make_static};
+use crate::{CYW43_PIO, Irqs, make_static};
 
-/**
- * Types to make certain function definations and types more readable / generic elsewhere in the module
+/* ----------------------------------------------------------------------------
+ * Types internal to this module to make certain function definitions more 
+ * readable
+ * ----------------------------------------------------------------------------
  */
-pub type Cyw43Pio = PIO0;
-
 type BtController = ExternalController<BtDriver<'static>, BT_CTRL_SLOTS>;
 type BtHostResources = HostResources<DefaultPacketPool, BT_CONNECTIONS_MAX, BT_L2CAP_CHANNELS_MAX>;
 type BtStack = Stack<'static, BtController, DefaultPacketPool>;
@@ -34,6 +34,11 @@ type Control = Mutex<CriticalSectionRawMutex, cyw43::Control<'static>>;
 type Bluetooth = Mutex<CriticalSectionRawMutex, BtHost>;
 type Network = Mutex<CriticalSectionRawMutex, cyw43::NetDriver<'static>>;
 
+/* ----------------------------------------------------------------------------
+ * Types used outside this module to make certain function definations more 
+ * readable
+ * ----------------------------------------------------------------------------
+ */
 pub type BtPeripheral = Peripheral<'static, BtController, DefaultPacketPool>;
 
 #[derive(Clone, Copy)]
@@ -43,13 +48,18 @@ pub struct Cyw43Driver {
     ctrl: &'static Control,
 }
 
+/**
+ * Enum to express turning the cyw43 LED on or off
+ */
 pub enum Led {
     On,
     Off,
 }
 
-// See Section 2.1. Pico 2 W pinout in the datasheet for why we use these pins
-// https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008304-DS-4-pico-2-w-datasheet.pdf
+/** 
+ * See Section 2.1. Pico 2 W pinout in the datasheet for why we use these pins
+ * https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008304-DS-4-pico-2-w-datasheet.pdf
+ */
 pub struct Cyw43Resources<'d, D: ChannelInstance> {
     // OP wireless power on signal
     pub pwr: Peri<'d, PIN_23>,
@@ -64,7 +74,7 @@ pub struct Cyw43Resources<'d, D: ChannelInstance> {
     pub clk: Peri<'d, PIN_29>,
 
     // Choice for which PIO runs the wifi task
-    pub pio: Pio<'d, Cyw43Pio>,
+    pub pio: Pio<'d, CYW43_PIO>,
 
     // Which DMA will be used by the cyw43 wireless chip
     pub dma: Peri<'d, D>,
@@ -73,6 +83,9 @@ pub struct Cyw43Resources<'d, D: ChannelInstance> {
     pub irq: Irqs,
 }
 
+/**
+ * Task which runs indefinately in the background with the cyw43 stack
+ */
 #[embassy_executor::task]
 async fn cyw43_task(
     runner: cyw43::Runner<'static, cyw43::SpiBus<Output<'static>, PioSpi<'static, PIO0, 0>>>,
@@ -81,6 +94,9 @@ async fn cyw43_task(
 }
 
 impl Cyw43Driver {
+    /**
+     * Creates a new Cyw43 instance using the hardware pin definitions and the given DMA
+     */
     pub async fn new<D>(spawner: &Spawner, resources: Cyw43Resources<'static, D>) -> Self
     where
         D: ChannelInstance,
@@ -96,14 +112,13 @@ impl Cyw43Driver {
             irq,
         } = resources;
 
-        // We need to manually load the wifi firmware from embassy-rp upstream onto the RAM
-        // I think this is a licensing thing with cyw43 firmware redistribution lol
+        // Manually load the firmware, licensing am I right?
         let fw = aligned_bytes!("../../cyw43-firmware/43439A0.bin");
         let clm = aligned_bytes!("../../cyw43-firmware/43439A0_clm.bin");
         let nvram = aligned_bytes!("../../cyw43-firmware/nvram_rp2040.bin");
         let bt = aligned_bytes!("../../cyw43-firmware/43439A0_btfw.bin");
 
-        // These are hardware level pins from the rp235x, this is just how we init it based on the manual
+        // Set up the core of the cyw43 chip
         let pwr = Output::new(pwr, Level::Low);
         let cs = Output::new(cs, Level::High);
         let dma_ch = dma::Channel::new(dma, irq);
@@ -118,14 +133,19 @@ impl Cyw43Driver {
             dma_ch,
         );
 
-        // We create a new static state which will be used forever by the background processes
-        // We also create a bluetooth handler here so we can have the setup wizard always running in the background
         let state = make_static!(cyw43::State, cyw43::State::new());
         let (net_driver, bt_driver, mut ctrl, runner) =
             cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
-        let bt_driver = ExternalController::new(bt_driver);
+        
+        ctrl.init(clm).await;
+        ctrl.set_power_management(cyw43::PowerManagementMode::PowerSave)
+            .await;
 
+        spawner.must_spawn(cyw43_task(runner));
+
+        // Set up bluetooth stack
         let address: Address = Address::random([0xff, 0x8f, 0x1a, 0x05, 0xe4, 0xff]);
+        let bt_driver = ExternalController::new(bt_driver);
         let resources = make_static!(BtHostResources, HostResources::new());
         let stack = make_static!(
             BtStack,
@@ -133,13 +153,7 @@ impl Cyw43Driver {
         );
         let ble_driver = stack.build();
 
-        // Finally spawn all of the background tasks and return our initialized drivers
-        spawner.must_spawn(cyw43_task(runner));
-
-        ctrl.init(clm).await;
-        ctrl.set_power_management(cyw43::PowerManagementMode::PowerSave)
-            .await;
-
+        // Everything gets a static cell for sharing :)
         let net_driver = make_static!(Network, Mutex::new(net_driver));
         let ble_driver = make_static!(Bluetooth, Mutex::new(ble_driver));
         let ctrl = make_static!(Control, Mutex::new(ctrl));
@@ -151,6 +165,17 @@ impl Cyw43Driver {
         };
     }
 
+    /**
+     * Blink the onboard LED either on or off
+     * 
+     * ### Arguments
+     * 
+     * * `led` - LED enum indicating to turn it off or on
+     * 
+     * ### Returns 
+     * 
+     * Nothing
+     */
     pub async fn blink(&self, led: Led) {
         let mut ctrl = self.ctrl.lock().await;
         match led {
@@ -159,6 +184,17 @@ impl Cyw43Driver {
         }
     }
 
+    /**
+     * Attempt to connect to a wifi network given credentials
+     * 
+     * ### Arguments
+     * 
+     * * `wifi` - WifiCrednetials struct providing ssid and password strings
+     * 
+     * ### Returns 
+     * 
+     * Result indicating sucess or error during the join
+     */
     pub async fn connect_wifi(&self, wifi: &WifiCredentials) -> Result<(), JoinError> {
         let mut ctrl = self.ctrl.lock().await;
         return ctrl
@@ -166,6 +202,18 @@ impl Cyw43Driver {
             .await;
     }
 
+    /**
+     * Run a function as a ble task which takes in flash and a BLE peripheral
+     * 
+     * ### Arguments
+     * 
+     * * `task` - The task to run alongside the trouble BLE runner 
+     * * `storage` - Provided to the task to write configuration to memory
+     * 
+     * ### Returns
+     * 
+     * Should never return. If returned indicates an unexpected interrupt of the process
+     */
     pub async fn run_ble_task(
         &self,
         mut task: impl AsyncFnMut(&mut BtPeripheral, FlashDriver) -> Result<(), Error>,
