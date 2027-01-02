@@ -57,6 +57,6 @@ impl UsbDriver {
         spawner.must_spawn(usb_task(usb));
         spawner.must_spawn(logger_task(cdc_acm_class));
 
-        return Self { _serial: serial };
+        Self { _serial: serial }
     }
 }

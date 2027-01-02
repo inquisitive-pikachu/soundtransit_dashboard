@@ -10,7 +10,7 @@ use embassy_rp::dma::ChannelInstance;
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::interrupt::typelevel::Binding;
 use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
-use embassy_rp::pio::{Instance, Pio};
+use embassy_rp::pio::Pio;
 use embassy_rp::{Peri, dma};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::mutex::Mutex;
@@ -158,11 +158,11 @@ impl Cyw43Driver {
         let ble_driver = make_static!(Bluetooth, Mutex::new(ble_driver));
         let ctrl = make_static!(Control, Mutex::new(ctrl));
 
-        return Self {
+        Self {
             _net_driver: net_driver,
             ble_driver,
             ctrl,
-        };
+        }
     }
 
     /**

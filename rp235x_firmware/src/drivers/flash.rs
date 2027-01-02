@@ -58,7 +58,7 @@ impl FlashDriver {
 
         let flash_storage = make_static!(FlashStorageMutex, Mutex::new(cfg_storage));
 
-        return Self { flash_storage };
+        Self { flash_storage }
     }
 
    /**
@@ -85,12 +85,12 @@ impl FlashDriver {
 
         match bytes {
             Some(item_bytes) => {
-                return serde_json_core::from_slice::<T>(&item_bytes);
+                serde_json_core::from_slice::<T>(item_bytes)
             }
             None => {
-                return Err(serde_json_core::de::Error::CustomError);
+                Err(serde_json_core::de::Error::CustomError)
             }
-        };
+        }
     }
 
     /**

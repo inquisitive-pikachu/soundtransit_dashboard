@@ -10,7 +10,8 @@ const MAX_SSID_OR_PWD_LENGTH: usize = 128;
 pub struct SetupWizard {
     wifi: Option<WifiCredentials>,
     cyw43: Cyw43Driver,
-    flash: FlashDriver,
+
+    _flash: FlashDriver,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -65,9 +66,9 @@ impl SetupWizard {
             }
         };
 
-        spawner.must_spawn(config_server_task(cyw43.clone(), flash));
+        spawner.must_spawn(config_server_task(cyw43, flash));
 
-        return Self { wifi, cyw43, flash };
+        Self { wifi, cyw43, _flash: flash }
     }
 
     /**
@@ -76,7 +77,7 @@ impl SetupWizard {
     pub async fn reload_config(&self) {
         // If given an incorrect login it seems to hang instead of erroring, which is why we use ADTs here
         if let Some(wifi) = &self.wifi {
-            match self.cyw43.connect_wifi(&wifi).await {
+            match self.cyw43.connect_wifi(wifi).await {
                 Ok(_) => log::info!("Successfully connected to network {}", wifi.ssid),
                 Err(e) => log::warn!("Failed to join network {} with error {:?}", wifi.ssid, e),
             };
