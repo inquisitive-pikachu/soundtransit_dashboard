@@ -137,11 +137,11 @@ impl Cyw43Driver {
         let (net_driver, bt_driver, mut ctrl, runner) =
             cyw43::new_with_bluetooth(state, pwr, spi, fw, bt, nvram).await;
         
+        spawner.must_spawn(cyw43_task(runner));
+
         ctrl.init(clm).await;
         ctrl.set_power_management(cyw43::PowerManagementMode::PowerSave)
             .await;
-
-        spawner.must_spawn(cyw43_task(runner));
 
         // Set up bluetooth stack
         let address: Address = Address::random([0xff, 0x8f, 0x1a, 0x05, 0xe4, 0xff]);
